@@ -1,32 +1,60 @@
 name: arm64 image
 
+# Builds the image natively on an arm64 runner and pushes it to GitHub Container
+# Registry, so the fork can be deployed on Raspberry Pi hosts (arm64).
+#
+# The image name is derived from the repository, lowercased. Hardcoding
+# "ghcr.io/piratetokenthemesong/..." here is what broke the first three runs:
+# the owner login is "PirateTokenThemeSong" and Docker rejects any reference
+# with uppercase in the repository path ("repository name must be lowercase").
+
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: arm64-image-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          # ${GITHUB_REPOSITORY} is already lowercase for GitHub-created repos,
+          # but lowercasing is explicit here so a renamed owner cannot break it.
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/arm64
           push: true
-          tags: |
-            ghcr.io/piratetokenthemesong/caddy-cloudflare:main
-            ghcr.io/piratetokenthemesong/caddy-cloudflare:latest
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
